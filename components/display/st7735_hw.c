@@ -73,7 +73,7 @@ int rl_hw_init(void) {
     }
 
     spi_device_interface_config_t dev_cfg = {
-        .clock_speed_hz = 26 * 1000 * 1000,
+        .clock_speed_hz = 16 * 1000 * 1000,
         .mode = 0,
         .spics_io_num = PIN_TFT_CS,
         .queue_size = 4,
@@ -90,20 +90,49 @@ int rl_hw_init(void) {
     gpio_set_level(PIN_TFT_RST, 1);
     vTaskDelay(pdMS_TO_TICKS(120));
 
-    // ST7735S init sequence (landscape 160x128)
+    // ST7735S INITR_BLACKTAB full init sequence (landscape 160x128)
     lcd_cmd(0x01); // SWRESET
     vTaskDelay(pdMS_TO_TICKS(150));
     lcd_cmd(0x11); // SLPOUT
-    vTaskDelay(pdMS_TO_TICKS(120));
+    vTaskDelay(pdMS_TO_TICKS(250));
 
-    lcd_cmd(0x3A); // COLMOD: 16-bit RGB565
-    lcd_data_u8(0x05);
+    static const uint8_t frm1[] = { 0x01, 0x2C, 0x2D };
+    lcd_cmd(0xB1); lcd_data(frm1, sizeof(frm1));
+    lcd_cmd(0xB2); lcd_data(frm1, sizeof(frm1));
+    static const uint8_t frm3[] = { 0x01, 0x2C, 0x2D, 0x01, 0x2C, 0x2D };
+    lcd_cmd(0xB3); lcd_data(frm3, sizeof(frm3));
+    lcd_cmd(0xB4); lcd_data_u8(0x07); // INVCTR
 
-    lcd_cmd(0x36); // MADCTL: MV | MX (landscape, RGB)
-    lcd_data_u8(0x60);
+    static const uint8_t pw1[] = { 0xA2, 0x02, 0x84 };
+    lcd_cmd(0xC0); lcd_data(pw1, sizeof(pw1));
+    lcd_cmd(0xC1); lcd_data_u8(0xC5);
+    static const uint8_t pw3[] = { 0x0A, 0x00 };
+    lcd_cmd(0xC2); lcd_data(pw3, sizeof(pw3));
+    static const uint8_t pw4[] = { 0x8A, 0x2A };
+    lcd_cmd(0xC3); lcd_data(pw4, sizeof(pw4));
+    static const uint8_t pw5[] = { 0x8A, 0xEE };
+    lcd_cmd(0xC4); lcd_data(pw5, sizeof(pw5));
+    lcd_cmd(0xC5); lcd_data_u8(0x0E); // VMCTR1
 
+    lcd_cmd(0x20); // INVOFF
+    lcd_cmd(0x36); lcd_data_u8(0x60); // MADCTL: MV | MX (landscape 160x128, RGB)
+    lcd_cmd(0x3A); lcd_data_u8(0x05); // COLMOD: 16-bit RGB565
+
+    static const uint8_t gm_p[] = {
+        0x02, 0x1C, 0x07, 0x12, 0x37, 0x32, 0x29, 0x2D,
+        0x29, 0x25, 0x2B, 0x39, 0x00, 0x01, 0x03, 0x10
+    };
+    static const uint8_t gm_n[] = {
+        0x03, 0x1D, 0x07, 0x06, 0x2E, 0x2C, 0x29, 0x2D,
+        0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10
+    };
+    lcd_cmd(0xE0); lcd_data(gm_p, sizeof(gm_p));
+    lcd_cmd(0xE1); lcd_data(gm_n, sizeof(gm_n));
+
+    lcd_cmd(0x13); // NORON
+    vTaskDelay(pdMS_TO_TICKS(10));
     lcd_cmd(0x29); // DISPON
-    vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskDelay(pdMS_TO_TICKS(100));
 
     // Clear full 160x128 panel to black
     uint16_t zeros[TFT_W] = {0};
