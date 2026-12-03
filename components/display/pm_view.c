@@ -129,6 +129,8 @@ void pm_view_predict(float mse, float warn, float crit, ad_status_t status,
         st_col = col_amber(); txt_col = col_bg(); st_str = "WARNING";
     } else if (status == AD_STATUS_CRITICAL) {
         st_col = col_red(); txt_col = RL_FG; st_str = "FAULT!";
+    } else if (status == AD_STATUS_IDLE) {
+        st_col = col_slate(); txt_col = RL_FG; st_str = "MOTOR OFF";
     }
 
     float frac = (crit > 1e-4f) ? (mse / crit) : 0.0f;
@@ -151,6 +153,10 @@ void pm_view_predict(float mse, float warn, float crit, ad_status_t status,
         rl_text_c(64, 2, RL_FG, "NO MODEL");
         rl_text_c(92, 1, col_gray(), "TAP LEARN BELOW");
         rl_text_c(110, 1, col_gray(), "TO SCAN BASELINE");
+    } else if (status == AD_STATUS_IDLE) {
+        rl_text_c(68, 2, col_gray(), "STANDBY");
+        rl_text_c(98, 1, col_gray(), "WAITING FOR");
+        rl_text_c(114, 1, col_gray(), "MOTOR TO RUN");
     } else {
         int health = (int)((1.0f - frac) * 100.0f);
         if (health < 0) health = 0;

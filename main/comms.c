@@ -16,21 +16,44 @@ static bool s_mqtt_up = false;
 static esp_mqtt_client_handle_t s_mqtt = NULL;
 static char s_device_id[20] = "esp32s3";
 static char s_mqtt_uri[128] = {0};
+static char s_mqtt_user[64] = {0};
+static char s_mqtt_pass[64] = {0};
+static char *s_ca_pem = NULL;
+static char *s_cert_pem = NULL;
+static char *s_key_pem = NULL;
 
 static void mqtt_event_handler(void *arg, esp_event_base_t base, int32_t event_id, void *data) {
-    (void)arg; (void)base; (void)data;
+    (void)arg; (void)base;
     if (event_id == MQTT_EVENT_CONNECTED) {
         s_mqtt_up = true;
-        ESP_LOGI(TAG, "MQTT connected");
+        ESP_LOGI(TAG, "MQTT connected to %s", s_mqtt_uri);
     } else if (event_id == MQTT_EVENT_DISCONNECTED) {
         s_mqtt_up = false;
+    } else if (event_id == MQTT_EVENT_ERROR) {
+        esp_mqtt_event_handle_t ev = (esp_mqtt_event_handle_t)data;
+        ESP_LOGW(TAG, "MQTT error type=%d", ev->error_handle->error_type);
     }
 }
 
 static void start_mqtt(void) {
     if (s_mqtt || s_mqtt_uri[0] == '\0') return;
+
+    if (!s_ca_pem)   storage_load_cert("m_ca",   &s_ca_pem);
+    if (!s_cert_pem) storage_load_cert("m_cert", &s_cert_pem);
+    if (!s_key_pem)  storage_load_cert("m_key",  &s_key_pem);
+
+    if (strncmp(s_mqtt_uri, "mqtts://", 8) == 0 && !s_ca_pem) {
+        ESP_LOGW(TAG, "mqtts:// configured but m_ca not uploaded to NVS yet; run tools/upload_certs.py");
+        return;
+    }
+
     esp_mqtt_client_config_t cfg = {
         .broker.address.uri = s_mqtt_uri,
+        .broker.verification.certificate = s_ca_pem,
+        .credentials.username = s_mqtt_user[0] ? s_mqtt_user : NULL,
+        .credentials.authentication.password = s_mqtt_pass[0] ? s_mqtt_pass : NULL,
+        .credentials.authentication.certificate = s_cert_pem,
+        .credentials.authentication.key = s_key_pem,
     };
     s_mqtt = esp_mqtt_client_init(&cfg);
     if (s_mqtt) {
@@ -60,6 +83,8 @@ void comms_init(const app_net_cfg_t *cfg) {
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
     snprintf(s_device_id, sizeof(s_device_id), "s3_%02x%02x%02x", mac[3], mac[4], mac[5]);
     strncpy(s_mqtt_uri, cfg->mqtt_uri, sizeof(s_mqtt_uri) - 1);
+    strncpy(s_mqtt_user, cfg->mqtt_user, sizeof(s_mqtt_user) - 1);
+    strncpy(s_mqtt_pass, cfg->mqtt_pass, sizeof(s_mqtt_pass) - 1);
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -91,6 +116,7 @@ void comms_publish_telemetry(float mse, ad_status_t status,
     if (status == AD_STATUS_NORMAL) st_str = "NORMAL";
     else if (status == AD_STATUS_WARNING) st_str = "WARNING";
     else if (status == AD_STATUS_CRITICAL) st_str = "CRITICAL";
+    else if (status == AD_STATUS_IDLE) st_str = "IDLE";
     else if (status == AD_STATUS_UNTRAINED) st_str = "UNTRAINED";
 
     char topic[64];

@@ -124,6 +124,17 @@ static void test_anomaly_detector_and_persistence(void) {
     assert(st_h == AD_STATUS_NORMAL);
     assert(st_a == AD_STATUS_CRITICAL);
 
+    // Score a stopped-motor (IDLE) window
+    vf_window_reset(&w);
+    for (int i = 0; i < VF_VIB_SAMPLES; i++) {
+        w.ax[i] = 0.0f; w.ay[i] = 0.0f; w.az[i] = 1.0f;
+    }
+    float idle_feat[VF_NUM_FEATURES];
+    vf_extract(&w, idle_feat);
+    ad_status_t st_idle = AD_STATUS_UNTRAINED;
+    ad_score(&ad, idle_feat, &st_idle);
+    assert(st_idle == AD_STATUS_IDLE);
+
     // Save & Load round-trip
     size_t sz = ad_blob_size(&ad);
     void *buf = malloc(sz);

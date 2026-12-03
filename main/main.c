@@ -42,6 +42,8 @@ static volatile bool s_training_active  = false;
 static volatile bool s_save_req         = false;
 static volatile bool s_reset_req        = false;
 static volatile bool s_auto_learn       = false;
+static volatile bool s_adapt_on         = true;
+static volatile bool s_adapt_retrain    = false;
 static volatile uint32_t s_acq_windows  = 0;
 static volatile uint32_t s_acq_max_us   = 0;
 static volatile float    s_last_ax = 0.0f, s_last_ay = 0.0f, s_last_az = 0.0f;
@@ -52,6 +54,7 @@ static const char *status_name(ad_status_t st) {
         case AD_STATUS_NORMAL:   return "NORMAL";
         case AD_STATUS_WARNING:  return "WARNING";
         case AD_STATUS_CRITICAL: return "CRITICAL";
+        case AD_STATUS_IDLE:     return "IDLE";
         default:                 return "UNTRAINED";
     }
 }
@@ -206,16 +209,46 @@ static void infer_task(void *arg) {
             continue;
         }
 
-        ad_status_t st = AD_STATUS_UNTRAINED;
+        ad_status_t raw_st = AD_STATUS_UNTRAINED;
         float mse = 0.0f;
         if (xSemaphoreTake(s_ad_mux, pdMS_TO_TICKS(20)) == pdTRUE) {
-            mse = ad_score(&s_ad, feat, &st);
+            mse = ad_score(&s_ad, feat, &raw_st);
+            if (s_adapt_on && raw_st == AD_STATUS_NORMAL && mse < s_ad.warn_thresh * 0.65f) {
+                static int s_adapt_cnt = 0;
+                ad_adapt_push(&s_ad, feat);
+                s_adapt_cnt++;
+                if (s_adapt_cnt >= 20 && !s_training_active) {
+                    s_adapt_cnt = 0;
+                    s_adapt_retrain = true;
+                    s_train_epochs_req = 2;
+                    xSemaphoreGive(s_train_sem);
+                }
+            }
             xSemaphoreGive(s_ad_mux);
         }
 
+        // 3-of-5 persistence filter to reject transient external noise (claps/speech)
+        static ad_status_t s_hist[5] = { AD_STATUS_NORMAL, AD_STATUS_NORMAL, AD_STATUS_NORMAL, AD_STATUS_NORMAL, AD_STATUS_NORMAL };
+        static int s_hist_pos = 0;
+        ad_status_t st = raw_st;
+        if (raw_st == AD_STATUS_IDLE || raw_st == AD_STATUS_UNTRAINED) {
+            for (int i = 0; i < 5; i++) s_hist[i] = AD_STATUS_NORMAL;
+        } else {
+            s_hist[s_hist_pos] = raw_st;
+            s_hist_pos = (s_hist_pos + 1) % 5;
+            int anom_cnt = 0, crit_cnt = 0;
+            for (int i = 0; i < 5; i++) {
+                if (s_hist[i] == AD_STATUS_WARNING || s_hist[i] == AD_STATUS_CRITICAL) anom_cnt++;
+                if (s_hist[i] == AD_STATUS_CRITICAL) crit_cnt++;
+            }
+            if (crit_cnt >= 3) st = AD_STATUS_CRITICAL;
+            else if (anom_cnt >= 3) st = AD_STATUS_WARNING;
+            else st = AD_STATUS_NORMAL;
+        }
+
         if (s_monitor_on) {
-            printf("[PRED] mse=%.5f status=%s mag_rms=%.3f peak=%.3f dom_hz=%.1f aud_rms=%.4f acq_w=%lu\n",
-                   mse, status_name(st), mag_rms, mag_peak, dom_hz, aud_rms,
+            printf("[PRED] mse=%.5f status=%s raw=%s mag_rms=%.3f peak=%.3f dom_hz=%.1f aud_rms=%.4f acq_w=%lu\n",
+                   mse, status_name(st), status_name(raw_st), mag_rms, mag_peak, dom_hz, aud_rms,
                    (unsigned long)s_acq_windows);
             pm_view_predict(mse, s_ad.warn_thresh, s_ad.crit_thresh, st,
                             mag_rms, dom_hz, aud_rms,
@@ -232,11 +265,15 @@ static void train_task(void *arg) {
         if (xSemaphoreTake(s_train_sem, portMAX_DELAY) != pdTRUE) continue;
 
         int epochs = s_train_epochs_req;
+        bool is_adapt = s_adapt_retrain;
+        s_adapt_retrain = false;
         s_training_active = true;
         uint32_t win_before = s_acq_windows;
         int64_t t_start = esp_timer_get_time();
 
-        printf("[TRAIN] Starting %d epochs on Core %d...\n", epochs, xPortGetCoreID());
+        if (!is_adapt) {
+            printf("[TRAIN] Starting %d epochs on Core %d...\n", epochs, xPortGetCoreID());
+        }
         for (int e = 1; e <= epochs; e++) {
             float loss = -1.0f;
             if (xSemaphoreTake(s_ad_mux, portMAX_DELAY) == pdTRUE) {
@@ -244,34 +281,34 @@ static void train_task(void *arg) {
                 xSemaphoreGive(s_ad_mux);
             }
             if (loss < 0.0f) {
-                printf("[TRAIN] Need >= 2 healthy samples first (have %d)\n", s_ad.n_samples);
+                if (!is_adapt) printf("[TRAIN] Need >= 2 healthy samples first (have %d)\n", s_ad.n_samples);
                 break;
             }
-            if (e == 1 || e % 10 == 0 || e == epochs) {
+            if (!is_adapt && (e == 1 || e % 10 == 0 || e == epochs)) {
                 printf("[TRAIN] epoch %d/%d loss=%.5f\n", e, epochs, loss);
                 pm_view_train(e, epochs, loss);
             }
             vTaskDelay(pdMS_TO_TICKS(2)); // yield so Wi-Fi/CLI stay responsive
         }
 
-        if (xSemaphoreTake(s_ad_mux, portMAX_DELAY) == pdTRUE) {
-            if (s_ad.epochs_trained > 0) {
-                ad_calibrate_thresholds(&s_ad);
-                if (s_auto_learn) {
-                    storage_save_model(&s_ad);
-                    pm_view_message("READY!", "MODEL SAVED");
+        if (!is_adapt) {
+            if (xSemaphoreTake(s_ad_mux, portMAX_DELAY) == pdTRUE) {
+                if (s_ad.epochs_trained > 0) {
+                    ad_calibrate_thresholds(&s_ad);
+                    if (s_auto_learn) {
+                        storage_save_model(&s_ad);
+                        pm_view_message("READY!", "MODEL SAVED");
+                    }
                 }
+                xSemaphoreGive(s_ad_mux);
             }
-            xSemaphoreGive(s_ad_mux);
+            int64_t elapsed_ms = (esp_timer_get_time() - t_start) / 1000;
+            uint32_t win_during = s_acq_windows - win_before;
+            printf("[TRAIN] Done in %lld ms | acq_windows_during_train=%lu | warn=%.5f crit=%.5f\n",
+                   (long long)elapsed_ms, (unsigned long)win_during,
+                   s_ad.warn_thresh, s_ad.crit_thresh);
         }
         s_auto_learn = false;
-
-        int64_t elapsed_ms = (esp_timer_get_time() - t_start) / 1000;
-        uint32_t win_during = s_acq_windows - win_before;
-        printf("[TRAIN] Done in %lld ms | acq_windows_during_train=%lu | warn=%.5f crit=%.5f\n",
-               (long long)elapsed_ms, (unsigned long)win_during,
-               s_ad.warn_thresh, s_ad.crit_thresh);
-
         s_training_active = false;
     }
 }
@@ -388,6 +425,44 @@ static void handle_cmd(char *line) {
     } else if (strcmp(cmd, "ota") == 0) {
         char *url = strtok(NULL, " \t\r\n");
         if (url) comms_start_ota(url);
+    } else if (strcmp(cmd, "idle") == 0) {
+        char *a = strtok(NULL, " \t\r\n");
+        if (a) {
+            float g = strtof(a, NULL);
+            if (xSemaphoreTake(s_ad_mux, pdMS_TO_TICKS(100)) == pdTRUE) {
+                ad_set_idle_threshold(&s_ad, g);
+                xSemaphoreGive(s_ad_mux);
+            }
+            printf("[CLI] idle_thresh=%.4f g\n", s_ad.idle_thresh);
+        }
+    } else if (strcmp(cmd, "adapt") == 0) {
+        char *a = strtok(NULL, " \t\r\n");
+        s_adapt_on = !(a && strcmp(a, "off") == 0);
+        printf("[CLI] adapt=%s\n", s_adapt_on ? "on" : "off");
+    } else if (strcmp(cmd, "cert") == 0) {
+        char *key = strtok(NULL, " \t\r\n");
+        char *len_s = strtok(NULL, " \t\r\n");
+        if (key && len_s) {
+            int len = atoi(len_s);
+            if (len > 0 && len < 8192) {
+                char *buf = (char *)malloc((size_t)len + 1);
+                if (buf) {
+                    int got = 0;
+                    while (got < len) {
+                        int ch = fgetc(stdin);
+                        if (ch == EOF) {
+                            vTaskDelay(pdMS_TO_TICKS(5));
+                            continue;
+                        }
+                        buf[got++] = (char)ch;
+                    }
+                    buf[len] = '\0';
+                    esp_err_t ce = storage_save_cert(key, buf);
+                    free(buf);
+                    printf("[CERT] %s (%d bytes) -> %s\n", key, len, esp_err_to_name(ce));
+                }
+            }
+        }
     } else if (strcmp(cmd, "rot") == 0) {
         char *hex = strtok(NULL, " \t\r\n");
         if (hex) {

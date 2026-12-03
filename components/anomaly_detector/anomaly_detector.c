@@ -29,6 +29,7 @@ int ad_init(anomaly_detector_t *ad, uint32_t seed) {
     }
     ad->warn_thresh = 0.5f;
     ad->crit_thresh = 1.5f;
+    ad->idle_thresh = 0.015f;
     return 0;
 }
 
@@ -41,6 +42,7 @@ void ad_free(anomaly_detector_t *ad) {
 
 void ad_reset(anomaly_detector_t *ad) {
     ad->n_samples = 0;
+    ad->adapt_cursor = 0;
     ad->epochs_trained = 0;
     ad->last_loss = 0.0f;
     ad->baseline_mean_mse = 0.0f;
@@ -133,9 +135,35 @@ void ad_set_thresholds(anomaly_detector_t *ad, float warn_thresh, float crit_thr
     ad->crit_thresh = (crit_thresh >= warn_thresh) ? crit_thresh : (warn_thresh * 2.0f);
 }
 
+void ad_set_idle_threshold(anomaly_detector_t *ad, float idle_ac_g) {
+    ad->idle_thresh = (idle_ac_g >= 0.0f) ? idle_ac_g : 0.0f;
+}
+
+void ad_adapt_push(anomaly_detector_t *ad, const float raw_feat[VF_NUM_FEATURES]) {
+    if (ad->n_samples < 4) return;
+    if (ad->n_samples < AD_MAX_SAMPLES) {
+        memcpy(ad->data[ad->n_samples], raw_feat, sizeof(float) * VF_NUM_FEATURES);
+        ad->n_samples++;
+    } else {
+        int start = AD_MAX_SAMPLES / 2; // preserve first half as anchor
+        int span = AD_MAX_SAMPLES - start;
+        int slot = start + (ad->adapt_cursor % span);
+        memcpy(ad->data[slot], raw_feat, sizeof(float) * VF_NUM_FEATURES);
+        ad->adapt_cursor++;
+    }
+}
+
 float ad_score(anomaly_detector_t *ad, const float raw_feat[VF_NUM_FEATURES], ad_status_t *status) {
     if (ad->epochs_trained <= 0) {
         if (status) *status = AD_STATUS_UNTRAINED;
+        return 0.0f;
+    }
+    // Dynamic AC vibration RMS across X, Y, Z (feature indices 2, 7, 12 = stddev)
+    float ac_rms = sqrtf(raw_feat[2] * raw_feat[2] +
+                         raw_feat[7] * raw_feat[7] +
+                         raw_feat[12] * raw_feat[12]);
+    if (ad->idle_thresh > 0.0f && ac_rms < ad->idle_thresh) {
+        if (status) *status = AD_STATUS_IDLE;
         return 0.0f;
     }
     float norm_x[VF_NUM_FEATURES];
@@ -166,6 +194,7 @@ typedef struct {
     float    baseline_std_mse;
     float    warn_thresh;
     float    crit_thresh;
+    float    idle_thresh;
     vf_norm_t norm;
 } ad_hdr_t;
 
@@ -183,6 +212,7 @@ size_t ad_save(const anomaly_detector_t *ad, void *buf, size_t cap) {
     hdr.baseline_std_mse = ad->baseline_std_mse;
     hdr.warn_thresh = ad->warn_thresh;
     hdr.crit_thresh = ad->crit_thresh;
+    hdr.idle_thresh = ad->idle_thresh;
     hdr.norm = ad->norm;
     uint8_t *p = (uint8_t *)buf;
     memcpy(p, &hdr, sizeof(hdr));
@@ -204,6 +234,7 @@ int ad_load(anomaly_detector_t *ad, const void *buf, size_t len) {
     ad->baseline_std_mse = hdr.baseline_std_mse;
     ad->warn_thresh = hdr.warn_thresh;
     ad->crit_thresh = hdr.crit_thresh;
+    ad->idle_thresh = hdr.idle_thresh;
     ad->norm = hdr.norm;
     return 0;
 }

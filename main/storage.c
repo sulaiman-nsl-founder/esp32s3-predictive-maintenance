@@ -85,7 +85,9 @@ esp_err_t storage_load_net_cfg(app_net_cfg_t *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     strncpy(cfg->wifi_ssid, "Nsl", sizeof(cfg->wifi_ssid) - 1);
     strncpy(cfg->wifi_pass, "12345678", sizeof(cfg->wifi_pass) - 1);
-    strncpy(cfg->mqtt_uri, "mqtt://broker.hivemq.com:1883", sizeof(cfg->mqtt_uri) - 1);
+    strncpy(cfg->mqtt_uri, "mqtts://mqtt.ckdigital.in:8883", sizeof(cfg->mqtt_uri) - 1);
+    strncpy(cfg->mqtt_user, "mqttuser", sizeof(cfg->mqtt_user) - 1);
+    strncpy(cfg->mqtt_pass, "JNwl3Tayr581", sizeof(cfg->mqtt_pass) - 1);
 
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &h);
@@ -98,4 +100,35 @@ esp_err_t storage_load_net_cfg(app_net_cfg_t *cfg) {
     }
     nvs_close(h);
     return ESP_OK;
+}
+
+esp_err_t storage_save_cert(const char *key, const char *pem) {
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_str(h, key, pem);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
+
+esp_err_t storage_load_cert(const char *key, char **out_pem) {
+    *out_pem = NULL;
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &h);
+    if (err != ESP_OK) return err;
+    size_t sz = 0;
+    err = nvs_get_str(h, key, NULL, &sz);
+    if (err == ESP_OK && sz > 1) {
+        char *buf = (char *)malloc(sz);
+        if (!buf) {
+            nvs_close(h);
+            return ESP_ERR_NO_MEM;
+        }
+        err = nvs_get_str(h, key, buf, &sz);
+        if (err == ESP_OK) *out_pem = buf;
+        else free(buf);
+    }
+    nvs_close(h);
+    return err;
 }

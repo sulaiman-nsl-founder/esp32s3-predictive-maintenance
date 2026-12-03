@@ -18,12 +18,14 @@ typedef enum {
     AD_STATUS_UNTRAINED = 0,
     AD_STATUS_NORMAL    = 1,
     AD_STATUS_WARNING   = 2,
-    AD_STATUS_CRITICAL  = 3
+    AD_STATUS_CRITICAL  = 3,
+    AD_STATUS_IDLE      = 4
 } ad_status_t;
 
 typedef struct {
     float       data[AD_MAX_SAMPLES][VF_NUM_FEATURES];
     int         n_samples;
+    int         adapt_cursor;
     vf_norm_t   norm;
     tt_net      net;
     tt_ws       ws;
@@ -35,6 +37,7 @@ typedef struct {
     float       baseline_std_mse;
     float       warn_thresh;
     float       crit_thresh;
+    float       idle_thresh;
     uint32_t    seed;
 } anomaly_detector_t;
 
@@ -55,6 +58,11 @@ float ad_train_epoch(anomaly_detector_t *ad);
 void ad_calibrate_thresholds(anomaly_detector_t *ad);
 
 void ad_set_thresholds(anomaly_detector_t *ad, float warn_thresh, float crit_thresh);
+void ad_set_idle_threshold(anomaly_detector_t *ad, float idle_ac_g);
+
+// Safely mix a confirmed healthy window into the aging replay buffer
+// (preserves the first half of the original baseline).
+void ad_adapt_push(anomaly_detector_t *ad, const float raw_feat[VF_NUM_FEATURES]);
 
 // Score a raw feature vector. Returns MSE reconstruction error and sets *status.
 float ad_score(anomaly_detector_t *ad, const float raw_feat[VF_NUM_FEATURES], ad_status_t *status);
