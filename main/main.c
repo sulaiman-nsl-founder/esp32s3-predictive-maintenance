@@ -426,5 +426,5 @@ void app_main(void) {
     // Core 0: On-device training, CLI, and BOOT button
     xTaskCreatePinnedToCore(train_task,      "train",      6144, NULL, 2, NULL, 0);
     xTaskCreatePinnedToCore(cli_task,        "cli",        4096, NULL, 3, NULL, 0);
-    xTaskCreatePinnedToCore(button_task,     "button",     2048, NULL, 2, NULL, 0);
+    xTaskCreatePinnedToCore(button_task,     "button",     4096, NULL, 2, NULL, 0);
 }
