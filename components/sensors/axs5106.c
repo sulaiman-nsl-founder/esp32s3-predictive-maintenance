@@ -46,7 +46,11 @@ bool axs5106_read(uint16_t *x, uint16_t *y) {
     if (!s_ready || !s_dev) return false;
     uint8_t reg = 0x01;
     uint8_t buf[14] = {0};
-    if (i2c_master_transmit_receive(s_dev, &reg, 1, buf, sizeof(buf), 20) != ESP_OK) {
+    // AXS5106L expects separate write(0x01)+STOP then read(14) rather than repeated-start
+    if (i2c_master_transmit(s_dev, &reg, 1, 20) != ESP_OK) {
+        return false;
+    }
+    if (i2c_master_receive(s_dev, buf, sizeof(buf), 20) != ESP_OK) {
         return false;
     }
     uint8_t pts = buf[1] & 0x0F;

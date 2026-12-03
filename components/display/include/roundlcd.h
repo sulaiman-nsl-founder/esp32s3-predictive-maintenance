@@ -47,6 +47,7 @@ void rl_ring(float frac, uint16_t on, uint16_t off);
 int       rl_hw_init(void);
 uint16_t *rl_hw_alloc(void);
 void      rl_hw_flush(const uint16_t *fb);
+void      rl_hw_set_madctl(uint8_t val);
 
 #ifdef __cplusplus
 }

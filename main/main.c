@@ -19,6 +19,7 @@
 #include "storage.h"
 #include "comms.h"
 #include "pm_view.h"
+#include "roundlcd.h"
 #include "driver/gpio.h"
 
 #define PIN_BOOT_BTN 0
@@ -91,12 +92,13 @@ static void sensor_acq_task(void *arg) {
         if ((uint32_t)dt > s_acq_max_us) s_acq_max_us = (uint32_t)dt;
 
         sample_idx++;
-        if ((sample_idx % 25) == 0 && axs5106_is_ready()) {
+        if ((sample_idx % 10) == 0 && axs5106_is_ready()) {
             static bool was_down = false;
             uint16_t tx = 0, ty = 0;
             bool down = axs5106_read(&tx, &ty);
             if (down && !was_down) {
                 int btn = pm_view_hit_test(tx, ty);
+                printf("[TOUCH] x=%u y=%u btn=%d\n", (unsigned)tx, (unsigned)ty, btn);
                 if (btn == PM_BTN_COLLECT) {
                     s_collect_tot = 30;
                     s_collect_rem = 30;
@@ -353,6 +355,13 @@ static void handle_cmd(char *line) {
     } else if (strcmp(cmd, "ota") == 0) {
         char *url = strtok(NULL, " \t\r\n");
         if (url) comms_start_ota(url);
+    } else if (strcmp(cmd, "rot") == 0) {
+        char *hex = strtok(NULL, " \t\r\n");
+        if (hex) {
+            uint8_t m = (uint8_t)strtoul(hex, NULL, 16);
+            rl_hw_set_madctl(m);
+            printf("[CLI] MADCTL=0x%02X\n", m);
+        }
     } else {
         printf("[CLI] Unknown command '%s'. Type 'help'.\n", cmd);
     }

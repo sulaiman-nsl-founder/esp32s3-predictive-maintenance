@@ -100,7 +100,7 @@ int rl_hw_init(void) {
     lcd_cmd(0x11); // SLPOUT
     vTaskDelay(pdMS_TO_TICKS(120));
 
-    lcd_cmd(0x36); lcd_data_u8(0x00); // MADCTL: portrait 172x320
+    lcd_cmd(0x36); lcd_data_u8(0x40); // MADCTL: MX=1 (un-mirrored portrait 172x320)
     lcd_cmd(0x3A); lcd_data_u8(0x05); // COLMOD: 16-bit RGB565
     lcd_cmd(0x21); // INVON (IPS panel)
     lcd_cmd(0x13); // NORON
@@ -126,6 +126,12 @@ uint16_t *rl_hw_alloc(void) {
     uint16_t *fb = (uint16_t *)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!fb) fb = (uint16_t *)malloc(bytes);
     return fb;
+}
+
+void rl_hw_set_madctl(uint8_t val) {
+    if (!s_spi) return;
+    lcd_cmd(0x36);
+    lcd_data_u8(val);
 }
 
 void rl_hw_flush(const uint16_t *fb) {
