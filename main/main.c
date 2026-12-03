@@ -14,6 +14,7 @@
 #include "anomaly_detector.h"
 #include "mpu6050.h"
 #include "inmp441.h"
+#include "axs5106.h"
 #include "pins_config.h"
 #include "storage.h"
 #include "comms.h"
@@ -37,6 +38,7 @@ static volatile bool s_monitor_on  = true;
 static volatile bool s_raw_dump    = false;
 static volatile int  s_train_epochs_req = 60;
 static volatile bool s_training_active  = false;
+static volatile bool s_save_req         = false;
 static volatile uint32_t s_acq_windows  = 0;
 static volatile uint32_t s_acq_max_us   = 0;
 static volatile float    s_last_ax = 0.0f, s_last_ay = 0.0f, s_last_az = 0.0f;
@@ -89,6 +91,24 @@ static void sensor_acq_task(void *arg) {
         if ((uint32_t)dt > s_acq_max_us) s_acq_max_us = (uint32_t)dt;
 
         sample_idx++;
+        if ((sample_idx % 25) == 0 && axs5106_is_ready()) {
+            static bool was_down = false;
+            uint16_t tx = 0, ty = 0;
+            bool down = axs5106_read(&tx, &ty);
+            if (down && !was_down) {
+                int btn = pm_view_hit_test(tx, ty);
+                if (btn == PM_BTN_COLLECT) {
+                    s_collect_tot = 30;
+                    s_collect_rem = 30;
+                } else if (btn == PM_BTN_TRAIN && !s_training_active) {
+                    s_train_epochs_req = 60;
+                    xSemaphoreGive(s_train_sem);
+                } else if (btn == PM_BTN_SAVE) {
+                    s_save_req = true;
+                }
+            }
+            was_down = down;
+        }
         if (sample_idx >= VF_VIB_SAMPLES) {
             int done_idx = buf_idx;
             buf_idx ^= 1;
@@ -144,6 +164,16 @@ static void infer_task(void *arg) {
                 }
             }
             continue;
+        }
+
+        if (s_save_req) {
+            s_save_req = false;
+            if (xSemaphoreTake(s_ad_mux, pdMS_TO_TICKS(200)) == pdTRUE) {
+                esp_err_t se = storage_save_model(&s_ad);
+                xSemaphoreGive(s_ad_mux);
+                printf("[TOUCH] save -> %s\n", esp_err_to_name(se));
+                pm_view_message("SAVED", se == ESP_OK ? "NVS OK" : "ERR");
+            }
         }
 
         if (s_training_active) {
@@ -412,6 +442,9 @@ void app_main(void) {
 
     if (mpu6050_init() != ESP_OK) {
         ESP_LOGW(TAG, "MPU6050 init failed (check wiring SCL=%d SDA=%d)", PIN_MPU_SCL, PIN_MPU_SDA);
+    }
+    if (axs5106_init(mpu6050_get_bus()) != ESP_OK) {
+        ESP_LOGW(TAG, "AXS5106L touch init failed");
     }
     if (inmp441_init() != ESP_OK) {
         ESP_LOGW(TAG, "INMP441 init failed (check wiring WS=%d SCK=%d SD=%d)", PIN_I2S_WS, PIN_I2S_SCK, PIN_I2S_SD);

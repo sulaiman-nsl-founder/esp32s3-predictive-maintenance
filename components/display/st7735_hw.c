@@ -131,40 +131,11 @@ uint16_t *rl_hw_alloc(void) {
 void rl_hw_flush(const uint16_t *fb) {
     if (!s_spi || !fb) return;
 
-    uint16_t line_buf[OUT_SIZE];
-    set_addr_window(VIEW_X, VIEW_Y, VIEW_X + OUT_SIZE - 1, VIEW_Y + OUT_SIZE - 1);
-
-    for (int y = 0; y < OUT_SIZE; y++) {
-        int y0 = (y * RL_H) / OUT_SIZE;
-        int y1 = ((y + 1) * RL_H) / OUT_SIZE;
-        if (y1 <= y0) y1 = y0 + 1;
-        if (y1 > RL_H) y1 = RL_H;
-
-        for (int x = 0; x < OUT_SIZE; x++) {
-            int x0 = (x * RL_W) / OUT_SIZE;
-            int x1 = ((x + 1) * RL_W) / OUT_SIZE;
-            if (x1 <= x0) x1 = x0 + 1;
-            if (x1 > RL_W) x1 = RL_W;
-
-            uint16_t best = 0;
-            int best_luma = -1;
-            for (int sy = y0; sy < y1; sy++) {
-                const uint16_t *row = fb + sy * RL_W;
-                for (int sx = x0; sx < x1; sx++) {
-                    uint16_t be = row[sx];
-                    uint16_t c = (uint16_t)((be >> 8) | (be << 8));
-                    int r = (c >> 11) & 0x1F;
-                    int g = (c >> 5) & 0x3F;
-                    int b = c & 0x1F;
-                    int luma = (r << 1) + g + (b << 1);
-                    if (luma > best_luma) {
-                        best_luma = luma;
-                        best = be;
-                    }
-                }
-            }
-            line_buf[x] = best;
-        }
-        lcd_data(line_buf, sizeof(line_buf));
+    // Native 1:1 172x320 flush (zero downscaling -> razor-sharp text)
+    set_addr_window(LCD_OFF_X, LCD_OFF_Y, LCD_OFF_X + LCD_W - 1, LCD_OFF_Y + LCD_H - 1);
+    const int chunk_rows = 32;
+    for (int y = 0; y < LCD_H; y += chunk_rows) {
+        int rows = (y + chunk_rows <= LCD_H) ? chunk_rows : (LCD_H - y);
+        lcd_data(fb + (size_t)y * LCD_W, (size_t)rows * LCD_W * sizeof(uint16_t));
     }
 }

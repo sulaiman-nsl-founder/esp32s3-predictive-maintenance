@@ -13,8 +13,8 @@
 extern "C" {
 #endif
 
-#define RL_W 240
-#define RL_H 240
+#define RL_W 172
+#define RL_H 320
 
 // RGB565, byte-swapped because the panel takes the high byte first
 static inline uint16_t rl_rgb(uint8_t r, uint8_t g, uint8_t b) {

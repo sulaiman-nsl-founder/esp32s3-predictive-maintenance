@@ -114,3 +114,7 @@ esp_err_t mpu6050_read_accel(float *ax_g, float *ay_g, float *az_g) {
 bool mpu6050_is_ready(void) {
     return s_ready;
 }
+
+i2c_master_bus_handle_t mpu6050_get_bus(void) {
+    return s_bus;
+}
