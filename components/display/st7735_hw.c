@@ -8,31 +8,34 @@
 #include <stdlib.h>
 #include <string.h>
 
-// ST7735 TFT Display Pins (matching pins_config.h)
-#define PIN_TFT_CS    47
-#define PIN_TFT_DC    14
-#define PIN_TFT_RST   21
-#define PIN_TFT_MOSI  38
-#define PIN_TFT_SCLK  39
+// Waveshare ESP32-S3-Touch-LCD-1.47 (JD9853 / ST7789-compatible 172x320)
+#define PIN_LCD_SCLK  38
+#define PIN_LCD_MOSI  39
+#define PIN_LCD_CS    21
+#define PIN_LCD_DC    45
+#define PIN_LCD_RST   40
+#define PIN_LCD_BL    46
 
-#define TFT_W         160
-#define TFT_H         128
-#define OUT_SIZE      128
-#define X_OFF         ((TFT_W - OUT_SIZE) / 2)
-#define Y_OFF         0
+#define LCD_W         172
+#define LCD_H         320
+#define LCD_OFF_X     34
+#define LCD_OFF_Y     0
+#define OUT_SIZE      172
+#define VIEW_X        LCD_OFF_X
+#define VIEW_Y        (LCD_OFF_Y + (LCD_H - OUT_SIZE) / 2)
 
-static const char *TAG = "st7735_hw";
+static const char *TAG = "lcd_147_hw";
 static spi_device_handle_t s_spi = NULL;
 
 static void lcd_cmd(uint8_t cmd) {
-    gpio_set_level(PIN_TFT_DC, 0);
+    gpio_set_level(PIN_LCD_DC, 0);
     spi_transaction_t t = { .length = 8, .tx_buffer = &cmd };
     spi_device_polling_transmit(s_spi, &t);
 }
 
 static void lcd_data(const void *data, size_t len) {
     if (len == 0) return;
-    gpio_set_level(PIN_TFT_DC, 1);
+    gpio_set_level(PIN_LCD_DC, 1);
     spi_transaction_t t = { .length = len * 8, .tx_buffer = data };
     spi_device_polling_transmit(s_spi, &t);
 }
@@ -53,18 +56,19 @@ int rl_hw_init(void) {
     if (s_spi != NULL) return 0;
 
     gpio_config_t io_cfg = {
-        .pin_bit_mask = (1ULL << PIN_TFT_DC) | (1ULL << PIN_TFT_RST),
+        .pin_bit_mask = (1ULL << PIN_LCD_DC) | (1ULL << PIN_LCD_RST) | (1ULL << PIN_LCD_BL),
         .mode = GPIO_MODE_OUTPUT,
     };
     gpio_config(&io_cfg);
+    gpio_set_level(PIN_LCD_BL, 1); // Turn backlight ON
 
     spi_bus_config_t bus_cfg = {
-        .mosi_io_num = PIN_TFT_MOSI,
+        .mosi_io_num = PIN_LCD_MOSI,
         .miso_io_num = -1,
-        .sclk_io_num = PIN_TFT_SCLK,
+        .sclk_io_num = PIN_LCD_SCLK,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = TFT_W * 40,
+        .max_transfer_sz = LCD_W * 40,
     };
     esp_err_t err = spi_bus_initialize(SPI2_HOST, &bus_cfg, SPI_DMA_CH_AUTO);
     if (err != ESP_OK) {
@@ -73,9 +77,9 @@ int rl_hw_init(void) {
     }
 
     spi_device_interface_config_t dev_cfg = {
-        .clock_speed_hz = 16 * 1000 * 1000,
+        .clock_speed_hz = 20 * 1000 * 1000,
         .mode = 0,
-        .spics_io_num = PIN_TFT_CS,
+        .spics_io_num = PIN_LCD_CS,
         .queue_size = 4,
     };
     err = spi_bus_add_device(SPI2_HOST, &dev_cfg, &s_spi);
@@ -85,64 +89,35 @@ int rl_hw_init(void) {
     }
 
     // Hardware reset
-    gpio_set_level(PIN_TFT_RST, 0);
+    gpio_set_level(PIN_LCD_RST, 0);
     vTaskDelay(pdMS_TO_TICKS(20));
-    gpio_set_level(PIN_TFT_RST, 1);
+    gpio_set_level(PIN_LCD_RST, 1);
     vTaskDelay(pdMS_TO_TICKS(120));
 
-    // ST7735S INITR_BLACKTAB full init sequence (landscape 160x128)
+    // JD9853 / ST7789-compatible init for 172x320 IPS
     lcd_cmd(0x01); // SWRESET
     vTaskDelay(pdMS_TO_TICKS(150));
     lcd_cmd(0x11); // SLPOUT
-    vTaskDelay(pdMS_TO_TICKS(250));
+    vTaskDelay(pdMS_TO_TICKS(120));
 
-    static const uint8_t frm1[] = { 0x01, 0x2C, 0x2D };
-    lcd_cmd(0xB1); lcd_data(frm1, sizeof(frm1));
-    lcd_cmd(0xB2); lcd_data(frm1, sizeof(frm1));
-    static const uint8_t frm3[] = { 0x01, 0x2C, 0x2D, 0x01, 0x2C, 0x2D };
-    lcd_cmd(0xB3); lcd_data(frm3, sizeof(frm3));
-    lcd_cmd(0xB4); lcd_data_u8(0x07); // INVCTR
-
-    static const uint8_t pw1[] = { 0xA2, 0x02, 0x84 };
-    lcd_cmd(0xC0); lcd_data(pw1, sizeof(pw1));
-    lcd_cmd(0xC1); lcd_data_u8(0xC5);
-    static const uint8_t pw3[] = { 0x0A, 0x00 };
-    lcd_cmd(0xC2); lcd_data(pw3, sizeof(pw3));
-    static const uint8_t pw4[] = { 0x8A, 0x2A };
-    lcd_cmd(0xC3); lcd_data(pw4, sizeof(pw4));
-    static const uint8_t pw5[] = { 0x8A, 0xEE };
-    lcd_cmd(0xC4); lcd_data(pw5, sizeof(pw5));
-    lcd_cmd(0xC5); lcd_data_u8(0x0E); // VMCTR1
-
-    lcd_cmd(0x20); // INVOFF
-    lcd_cmd(0x36); lcd_data_u8(0x60); // MADCTL: MV | MX (landscape 160x128, RGB)
+    lcd_cmd(0x36); lcd_data_u8(0x00); // MADCTL: portrait 172x320
     lcd_cmd(0x3A); lcd_data_u8(0x05); // COLMOD: 16-bit RGB565
-
-    static const uint8_t gm_p[] = {
-        0x02, 0x1C, 0x07, 0x12, 0x37, 0x32, 0x29, 0x2D,
-        0x29, 0x25, 0x2B, 0x39, 0x00, 0x01, 0x03, 0x10
-    };
-    static const uint8_t gm_n[] = {
-        0x03, 0x1D, 0x07, 0x06, 0x2E, 0x2C, 0x29, 0x2D,
-        0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10
-    };
-    lcd_cmd(0xE0); lcd_data(gm_p, sizeof(gm_p));
-    lcd_cmd(0xE1); lcd_data(gm_n, sizeof(gm_n));
-
+    lcd_cmd(0x21); // INVON (IPS panel)
     lcd_cmd(0x13); // NORON
     vTaskDelay(pdMS_TO_TICKS(10));
     lcd_cmd(0x29); // DISPON
     vTaskDelay(pdMS_TO_TICKS(100));
 
-    // Clear full 160x128 panel to black
-    uint16_t zeros[TFT_W] = {0};
-    set_addr_window(0, 0, TFT_W - 1, TFT_H - 1);
-    for (int y = 0; y < TFT_H; y++) {
-        lcd_data(zeros, sizeof(zeros));
+    // Clear full 172x320 panel to dark background
+    uint16_t bg[LCD_W];
+    for (int i = 0; i < LCD_W; i++) bg[i] = RL_BG;
+    set_addr_window(LCD_OFF_X, LCD_OFF_Y, LCD_OFF_X + LCD_W - 1, LCD_OFF_Y + LCD_H - 1);
+    for (int y = 0; y < LCD_H; y++) {
+        lcd_data(bg, sizeof(bg));
     }
 
-    ESP_LOGI(TAG, "ST7735 initialized (CS=%d DC=%d RST=%d MOSI=%d SCLK=%d)",
-             PIN_TFT_CS, PIN_TFT_DC, PIN_TFT_RST, PIN_TFT_MOSI, PIN_TFT_SCLK);
+    ESP_LOGI(TAG, "Waveshare 1.47 LCD initialized (CS=%d DC=%d RST=%d MOSI=%d SCLK=%d BL=%d)",
+             PIN_LCD_CS, PIN_LCD_DC, PIN_LCD_RST, PIN_LCD_MOSI, PIN_LCD_SCLK, PIN_LCD_BL);
     return 0;
 }
 
@@ -157,7 +132,7 @@ void rl_hw_flush(const uint16_t *fb) {
     if (!s_spi || !fb) return;
 
     uint16_t line_buf[OUT_SIZE];
-    set_addr_window(X_OFF, Y_OFF, X_OFF + OUT_SIZE - 1, Y_OFF + OUT_SIZE - 1);
+    set_addr_window(VIEW_X, VIEW_Y, VIEW_X + OUT_SIZE - 1, VIEW_Y + OUT_SIZE - 1);
 
     for (int y = 0; y < OUT_SIZE; y++) {
         int y0 = (y * RL_H) / OUT_SIZE;
