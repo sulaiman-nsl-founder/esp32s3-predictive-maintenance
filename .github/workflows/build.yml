@@ -17,6 +17,18 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Run Host Unit Tests
+        run: |
+          gcc -std=c99 -O2 -Wall -Wextra \
+            -Icomponents/tinytrain/include \
+            -Icomponents/vib_features/include \
+            -Icomponents/anomaly_detector/include \
+            components/tinytrain/tinytrain.c \
+            components/vib_features/vib_features.c \
+            components/anomaly_detector/anomaly_detector.c \
+            tests/host_test.c -lm -o host_test
+          ./host_test
+
       - name: Set target and build
         run: |
           . /opt/esp/idf/export.sh

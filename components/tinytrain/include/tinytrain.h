@@ -66,12 +66,18 @@ void tt_load_u8(tt_ws *ws, const tt_net *net, const uint8_t *src, float scale, f
 
 // Forward pass on ws->x. Returns the softmax probabilities (n_out floats).
 const float *tt_forward(const tt_net *net, tt_ws *ws);
+// Forward pass with linear output layer (for autoencoders / regression).
+const float *tt_forward_linear(const tt_net *net, tt_ws *ws);
 int tt_argmax(const float *v, int n);
 
 // Forward + backward for one sample already loaded in ws->x.
 // Adds this sample's gradient into grad (same layout as params) and
 // returns the cross-entropy loss. If pred is non-NULL it receives argmax.
 float tt_accum_grad(const tt_net *net, tt_ws *ws, int label, float *grad, int *pred);
+
+// Forward (linear output) + backward using MSE loss against target[n_out].
+// Adds this sample's gradient into grad and returns the MSE loss.
+float tt_accum_grad_mse(const tt_net *net, tt_ws *ws, const float *target, float *grad);
 
 int  tt_adam_init(tt_adam *opt, size_t n, float lr);
 void tt_adam_free(tt_adam *opt);

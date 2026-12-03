@@ -90,8 +90,8 @@ int tt_argmax(const float *v, int n) {
     return best;
 }
 
-// The whole inference engine: multiply, add, throw away the negatives.
-const float *tt_forward(const tt_net *net, tt_ws *ws) {
+// Shared linear/ReLU forward pass without final softmax.
+const float *tt_forward_linear(const tt_net *net, tt_ws *ws) {
     const int L = net->n_layers;
     for (int l = 0; l < L; l++) {
         const int in = net->sizes[l], out = net->sizes[l + 1];
@@ -105,6 +105,13 @@ const float *tt_forward(const tt_net *net, tt_ws *ws) {
             z[o] = (l < L - 1 && s < 0.0f) ? 0.0f : s;   // ReLU on hidden layers
         }
     }
+    return ws->act[L];
+}
+
+// The whole inference engine: multiply, add, throw away the negatives.
+const float *tt_forward(const tt_net *net, tt_ws *ws) {
+    const int L = net->n_layers;
+    tt_forward_linear(net, ws);
     // softmax on the last layer, in place
     float *p = ws->act[L];
     const int n = net->sizes[L];
@@ -116,18 +123,8 @@ const float *tt_forward(const tt_net *net, tt_ws *ws) {
     return p;
 }
 
-float tt_accum_grad(const tt_net *net, tt_ws *ws, int label, float *grad, int *pred) {
+static void tt_backprop_from_delta0(const tt_net *net, tt_ws *ws, float *grad) {
     const int L = net->n_layers;
-    const float *p = tt_forward(net, ws);
-    const int n_out = net->sizes[L];
-    if (pred) *pred = tt_argmax(p, n_out);
-    float pl = p[label] > 1e-12f ? p[label] : 1e-12f;
-    float loss = -logf(pl);
-
-    // dLoss/dlogits = p - onehot
-    float *d = ws->delta[0];
-    for (int i = 0; i < n_out; i++) d[i] = p[i] - (i == label ? 1.0f : 0.0f);
-
     int cur = 0;
     for (int l = L - 1; l >= 0; l--) {
         const int in = net->sizes[l], out = net->sizes[l + 1];
@@ -135,7 +132,7 @@ float tt_accum_grad(const tt_net *net, tt_ws *ws, int label, float *grad, int *p
         const float *W = net->W[l];
         float *gW = grad + net->w_off[l];
         float *gb = grad + net->b_off[l];
-        d = ws->delta[cur];
+        const float *d = ws->delta[cur];
         // weight and bias gradients: outer product delta x activation
         for (int o = 0; o < out; o++) {
             const float dv = d[o];
@@ -157,7 +154,38 @@ float tt_accum_grad(const tt_net *net, tt_ws *ws, int label, float *grad, int *p
         for (int i = 0; i < in; i++) if (a[i] <= 0.0f) dn[i] = 0.0f;
         cur ^= 1;
     }
+}
+
+float tt_accum_grad(const tt_net *net, tt_ws *ws, int label, float *grad, int *pred) {
+    const int L = net->n_layers;
+    const float *p = tt_forward(net, ws);
+    const int n_out = net->sizes[L];
+    if (pred) *pred = tt_argmax(p, n_out);
+    float pl = p[label] > 1e-12f ? p[label] : 1e-12f;
+    float loss = -logf(pl);
+
+    // dLoss/dlogits = p - onehot
+    float *d = ws->delta[0];
+    for (int i = 0; i < n_out; i++) d[i] = p[i] - (i == label ? 1.0f : 0.0f);
+
+    tt_backprop_from_delta0(net, ws, grad);
     return loss;
+}
+
+float tt_accum_grad_mse(const tt_net *net, tt_ws *ws, const float *target, float *grad) {
+    const int L = net->n_layers;
+    const float *y = tt_forward_linear(net, ws);
+    const int n_out = net->sizes[L];
+    const float inv_n = 1.0f / (float)n_out;
+    float loss = 0.0f;
+    float *d = ws->delta[0];
+    for (int i = 0; i < n_out; i++) {
+        const float err = y[i] - target[i];
+        loss += err * err;
+        d[i] = 2.0f * inv_n * err;
+    }
+    tt_backprop_from_delta0(net, ws, grad);
+    return loss * inv_n;
 }
 
 // ---------------------------------------------------------------- Adam

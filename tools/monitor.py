@@ -19,14 +19,26 @@ def main():
     parser.add_argument("--no-reset", action="store_true", help="Do not toggle DTR/RTS reset")
     args = parser.parse_args()
 
+    port = args.port
+    if sys.platform == "win32" and port.upper().startswith("COM") and not port.startswith("\\\\.\\"):
+        port = "\\\\.\\" + port
+
+    ser = serial.Serial()
+    ser.port = port
+    ser.baudrate = args.baud
+    ser.timeout = 0.1
+    ser.dtr = False
+    ser.rts = False
     try:
-        ser = serial.Serial(args.port, args.baud, timeout=0.1)
+        ser.open()
     except serial.SerialException as e:
         print(f"[monitor.py] Failed to open {args.port}: {e}", file=sys.stderr)
         sys.exit(1)
 
     if not args.no_reset:
         ser.dtr = False
+        ser.rts = False
+        time.sleep(0.05)
         ser.rts = True
         time.sleep(0.1)
         ser.rts = False
