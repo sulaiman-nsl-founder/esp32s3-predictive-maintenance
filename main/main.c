@@ -17,6 +17,10 @@
 #include "pins_config.h"
 #include "storage.h"
 #include "comms.h"
+#include "pm_view.h"
+#include "driver/gpio.h"
+
+#define PIN_BOOT_BTN 0
 
 static const char *TAG = "main";
 
@@ -28,6 +32,7 @@ static QueueHandle_t      s_win_queue;
 
 static vf_window_t s_win[2];
 static volatile int  s_collect_rem = 0;
+static volatile int  s_collect_tot = 30;
 static volatile bool s_monitor_on  = true;
 static volatile bool s_raw_dump    = false;
 static volatile int  s_train_epochs_req = 60;
@@ -129,6 +134,8 @@ static void infer_task(void *arg) {
                 int cnt = ad_add_healthy_sample(&s_ad, feat);
                 xSemaphoreGive(s_ad_mux);
                 s_collect_rem--;
+                int done = s_collect_tot - s_collect_rem;
+                pm_view_collect(done, s_collect_tot, mag_rms, aud_rms);
                 printf("[COLLECT] sample=%d rem=%d mag_rms=%.3f dom_hz=%.1f aud_rms=%.4f\n",
                        cnt, s_collect_rem, mag_rms, dom_hz, aud_rms);
                 if (cnt < 0 || s_collect_rem == 0) {
@@ -155,6 +162,9 @@ static void infer_task(void *arg) {
             printf("[PRED] mse=%.5f status=%s mag_rms=%.3f peak=%.3f dom_hz=%.1f aud_rms=%.4f acq_w=%lu\n",
                    mse, status_name(st), mag_rms, mag_peak, dom_hz, aud_rms,
                    (unsigned long)s_acq_windows);
+            pm_view_predict(mse, s_ad.warn_thresh, s_ad.crit_thresh, st,
+                            mag_rms, dom_hz, aud_rms,
+                            mpu6050_is_ready(), inmp441_is_ready(), comms_wifi_connected());
             comms_publish_telemetry(mse, st, mag_rms, mag_peak, dom_hz, aud_rms);
         }
     }
@@ -184,6 +194,7 @@ static void train_task(void *arg) {
             }
             if (e == 1 || e % 10 == 0 || e == epochs) {
                 printf("[TRAIN] epoch %d/%d loss=%.5f\n", e, epochs, loss);
+                pm_view_train(e, epochs, loss);
             }
             vTaskDelay(pdMS_TO_TICKS(2)); // yield so Wi-Fi/CLI stay responsive
         }
@@ -234,6 +245,7 @@ static void handle_cmd(char *line) {
         int n = arg ? atoi(arg) : 30;
         if (n < 2) n = 2;
         if (n > AD_MAX_SAMPLES) n = AD_MAX_SAMPLES;
+        s_collect_tot = n;
         s_collect_rem = n;
         printf("[CLI] Collecting %d healthy windows...\n", n);
     } else if (strcmp(cmd, "train") == 0) {
@@ -339,12 +351,49 @@ static void cli_task(void *arg) {
     }
 }
 
+static void button_task(void *arg) {
+    (void)arg;
+    gpio_config_t btn_cfg = {
+        .pin_bit_mask = (1ULL << PIN_BOOT_BTN),
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+    };
+    gpio_config(&btn_cfg);
+
+    while (1) {
+        if (gpio_get_level(PIN_BOOT_BTN) == 0) {
+            int held_ms = 0;
+            while (gpio_get_level(PIN_BOOT_BTN) == 0 && held_ms < 1200) {
+                vTaskDelay(pdMS_TO_TICKS(50));
+                held_ms += 50;
+            }
+            if (held_ms >= 1000) {
+                printf("[BTN] Long press -> train 60\n");
+                s_train_epochs_req = 60;
+                xSemaphoreGive(s_train_sem);
+            } else {
+                printf("[BTN] Short press -> collect 30\n");
+                s_collect_tot = 30;
+                s_collect_rem = 30;
+            }
+            while (gpio_get_level(PIN_BOOT_BTN) == 0) {
+                vTaskDelay(pdMS_TO_TICKS(50));
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
+
 void app_main(void) {
     printf("\n========================================\n");
     printf("ESP32-S3 Predictive Maintenance Ready\n");
     printf("MPU6050: SCL=%d SDA=%d | INMP441: WS=%d SCK=%d SD=%d\n",
            PIN_MPU_SCL, PIN_MPU_SDA, PIN_I2S_WS, PIN_I2S_SCK, PIN_I2S_SD);
     printf("========================================\n\n");
+
+    if (pm_view_init() == 0) {
+        pm_view_message("PM-AI READY", "ESP32-S3");
+    }
 
     ESP_ERROR_CHECK(storage_init());
     storage_load_net_cfg(&s_net_cfg);
@@ -374,7 +423,8 @@ void app_main(void) {
     xTaskCreatePinnedToCore(sensor_acq_task, "sensor_acq", 4096, NULL, 6, NULL, 1);
     xTaskCreatePinnedToCore(infer_task,      "infer",      6144, NULL, 4, NULL, 1);
 
-    // Core 0: On-device training and CLI
+    // Core 0: On-device training, CLI, and BOOT button
     xTaskCreatePinnedToCore(train_task,      "train",      6144, NULL, 2, NULL, 0);
     xTaskCreatePinnedToCore(cli_task,        "cli",        4096, NULL, 3, NULL, 0);
+    xTaskCreatePinnedToCore(button_task,     "button",     2048, NULL, 2, NULL, 0);
 }
