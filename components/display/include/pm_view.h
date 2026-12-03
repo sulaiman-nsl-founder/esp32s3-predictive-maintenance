@@ -1,15 +1,15 @@
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 #include "anomaly_detector.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define PM_BTN_NONE    0
-#define PM_BTN_COLLECT 1
-#define PM_BTN_TRAIN   2
-#define PM_BTN_SAVE    3
+#define PM_BTN_NONE   0
+#define PM_BTN_LEARN  1
+#define PM_BTN_RESET  2
 
 int  pm_view_init(void);
 void pm_view_message(const char *line1, const char *line2);

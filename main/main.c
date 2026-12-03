@@ -40,6 +40,8 @@ static volatile bool s_raw_dump    = false;
 static volatile int  s_train_epochs_req = 60;
 static volatile bool s_training_active  = false;
 static volatile bool s_save_req         = false;
+static volatile bool s_reset_req        = false;
+static volatile bool s_auto_learn       = false;
 static volatile uint32_t s_acq_windows  = 0;
 static volatile uint32_t s_acq_max_us   = 0;
 static volatile float    s_last_ax = 0.0f, s_last_ay = 0.0f, s_last_az = 0.0f;
@@ -99,14 +101,19 @@ static void sensor_acq_task(void *arg) {
             if (down && !was_down) {
                 int btn = pm_view_hit_test(tx, ty);
                 printf("[TOUCH] x=%u y=%u btn=%d\n", (unsigned)tx, (unsigned)ty, btn);
-                if (btn == PM_BTN_COLLECT) {
-                    s_collect_tot = 30;
-                    s_collect_rem = 30;
-                } else if (btn == PM_BTN_TRAIN && !s_training_active) {
-                    s_train_epochs_req = 60;
-                    xSemaphoreGive(s_train_sem);
-                } else if (btn == PM_BTN_SAVE) {
-                    s_save_req = true;
+                if (btn == PM_BTN_LEARN) {
+                    if (s_collect_rem > 0 || s_training_active) {
+                        s_collect_rem = 0;
+                        s_auto_learn = false;
+                    } else if (!s_training_active) {
+                        s_auto_learn = true;
+                        s_collect_tot = 30;
+                        s_collect_rem = 30;
+                    }
+                } else if (btn == PM_BTN_RESET && !s_training_active) {
+                    s_collect_rem = 0;
+                    s_auto_learn = false;
+                    s_reset_req = true;
                 }
             }
             was_down = down;
@@ -162,10 +169,26 @@ static void infer_task(void *arg) {
                        cnt, s_collect_rem, mag_rms, dom_hz, aud_rms);
                 if (cnt < 0 || s_collect_rem == 0) {
                     s_collect_rem = 0;
-                    printf("[COLLECT] Done! Run 'train' to train on-device.\n");
+                    if (s_auto_learn) {
+                        printf("[AUTO] Collection done -> starting training...\n");
+                        s_train_epochs_req = 60;
+                        xSemaphoreGive(s_train_sem);
+                    } else {
+                        printf("[COLLECT] Done! Run 'train' to train on-device.\n");
+                    }
                 }
             }
             continue;
+        }
+
+        if (s_reset_req) {
+            s_reset_req = false;
+            if (xSemaphoreTake(s_ad_mux, pdMS_TO_TICKS(200)) == pdTRUE) {
+                ad_reset(&s_ad);
+                xSemaphoreGive(s_ad_mux);
+                printf("[UI] Model reset\n");
+                pm_view_message("RESET OK", "TAP LEARN");
+            }
         }
 
         if (s_save_req) {
@@ -234,9 +257,14 @@ static void train_task(void *arg) {
         if (xSemaphoreTake(s_ad_mux, portMAX_DELAY) == pdTRUE) {
             if (s_ad.epochs_trained > 0) {
                 ad_calibrate_thresholds(&s_ad);
+                if (s_auto_learn) {
+                    storage_save_model(&s_ad);
+                    pm_view_message("READY!", "MODEL SAVED");
+                }
             }
             xSemaphoreGive(s_ad_mux);
         }
+        s_auto_learn = false;
 
         int64_t elapsed_ms = (esp_timer_get_time() - t_start) / 1000;
         uint32_t win_during = s_acq_windows - win_before;
@@ -272,6 +300,11 @@ static void handle_cmd(char *line) {
 
     if (strcmp(cmd, "help") == 0) {
         print_help();
+    } else if (strcmp(cmd, "learn") == 0) {
+        s_auto_learn = true;
+        s_collect_tot = 30;
+        s_collect_rem = 30;
+        printf("[CLI] Auto-learn started (30 samples -> 60 epochs -> NVS save)...\n");
     } else if (strcmp(cmd, "collect") == 0) {
         char *arg = strtok(NULL, " \t\r\n");
         int n = arg ? atoi(arg) : 30;
