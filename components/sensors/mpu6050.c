@@ -43,10 +43,29 @@ esp_err_t mpu6050_init(void) {
         return err;
     }
 
+    // Probe 0x68 then 0x69 at 100 kHz for robust breadboard/jumper detection
+    uint8_t found_addr = 0;
+    const uint8_t candidates[2] = { 0x68, 0x69 };
+    for (int i = 0; i < 2; i++) {
+        if (i2c_master_probe(s_bus, candidates[i], 50) == ESP_OK) {
+            found_addr = candidates[i];
+            break;
+        }
+    }
+    if (found_addr == 0) {
+        ESP_LOGW(TAG, "MPU6050 not at 0x68/0x69 on SCL=%d SDA=%d; scanning I2C bus...", PIN_MPU_SCL, PIN_MPU_SDA);
+        for (uint8_t a = 0x08; a < 0x78; a++) {
+            if (i2c_master_probe(s_bus, a, 20) == ESP_OK) {
+                ESP_LOGI(TAG, "I2C device found at 0x%02X", a);
+            }
+        }
+        return ESP_ERR_NOT_FOUND;
+    }
+
     i2c_device_config_t dev_cfg = {
         .dev_addr_length = I2C_ADDR_BIT_LEN_7,
-        .device_address = MPU6050_I2C_ADDR,
-        .scl_speed_hz = MPU6050_I2C_HZ,
+        .device_address = found_addr,
+        .scl_speed_hz = 100000,
     };
     err = i2c_master_bus_add_device(s_bus, &dev_cfg, &s_dev);
     if (err != ESP_OK) {
