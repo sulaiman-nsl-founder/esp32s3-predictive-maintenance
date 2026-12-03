@@ -1,0 +1,7 @@
+build/
+.cache/
+*.pyc
+__pycache__/
+sdkconfig
+sdkconfig.old
+merged-firmware.bin
