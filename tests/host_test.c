@@ -83,12 +83,13 @@ static void test_anomaly_detector_and_persistence(void) {
     assert(last_loss < first_loss * 0.5f);
     ad_calibrate_thresholds(&ad);
 
-    // Score a healthy sample
+    // Score a healthy sample (same nominal operating regime, unseen phase)
     vf_window_reset(&w);
     for (int i = 0; i < VF_VIB_SAMPLES; i++) {
         float t = (float)i / VF_VIB_FS;
-        w.ax[i] = 0.30f * sinf(2.0f * (float)M_PI * 50.0f * t);
-        w.ay[i] = 0.20f * cosf(2.0f * (float)M_PI * 50.0f * t);
+        float noise = 0.02f * sinf(173.0f * t + 99.0f);
+        w.ax[i] = 0.30f * sinf(2.0f * (float)M_PI * 50.0f * t + 1.1f) + noise;
+        w.ay[i] = 0.20f * cosf(2.0f * (float)M_PI * 50.0f * t + 1.1f) + noise;
         w.az[i] = 1.00f + 0.05f * sinf(2.0f * (float)M_PI * 100.0f * t);
     }
     float aud_h[256];

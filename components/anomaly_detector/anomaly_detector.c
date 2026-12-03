@@ -121,9 +121,9 @@ void ad_calibrate_thresholds(anomaly_detector_t *ad) {
     ad->baseline_mean_mse = mean;
     ad->baseline_std_mse = std;
 
-    float min_margin = mean * 0.5f + 0.05f;
-    float w_margin = (3.0f * std > min_margin) ? 3.0f * std : min_margin;
-    float c_margin = (6.0f * std > 2.0f * min_margin) ? 6.0f * std : 2.0f * min_margin;
+    float min_margin = mean * 1.0f + 0.15f;
+    float w_margin = (4.0f * std > min_margin) ? 4.0f * std : min_margin;
+    float c_margin = (7.0f * std > 2.0f * min_margin) ? 7.0f * std : 2.0f * min_margin;
     ad->warn_thresh = mean + w_margin;
     ad->crit_thresh = mean + c_margin;
 }
