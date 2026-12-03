@@ -15,10 +15,10 @@ static void test_vib_features(void) {
     vf_window_t w;
     vf_window_reset(&w);
 
-    // 50 Hz sine wave on X (amplitude 1.0 g), 0.1 g DC on Y, 1.0 g gravity on Z
+    // 62.5 Hz sine wave on X (8 samples/cycle -> exact peak=1.0, 32 full cycles in 256 samples)
     for (int i = 0; i < VF_VIB_SAMPLES; i++) {
         float t = (float)i / VF_VIB_FS;
-        w.ax[i] = sinf(2.0f * (float)M_PI * 50.0f * t);
+        w.ax[i] = sinf(2.0f * (float)M_PI * 62.5f * t);
         w.ay[i] = 0.1f;
         w.az[i] = 1.0f;
     }
