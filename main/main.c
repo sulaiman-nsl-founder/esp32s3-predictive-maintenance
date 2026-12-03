@@ -445,6 +445,9 @@ void app_main(void) {
     }
     if (axs5106_init(mpu6050_get_bus()) != ESP_OK) {
         ESP_LOGW(TAG, "AXS5106L touch init failed");
+    } else {
+        // AXS5106L NACKs I2C reads when idle/untouched; suppress per-poll NACK log spam
+        esp_log_level_set("i2c.master", ESP_LOG_NONE);
     }
     if (inmp441_init() != ESP_OK) {
         ESP_LOGW(TAG, "INMP441 init failed (check wiring WS=%d SCK=%d SD=%d)", PIN_I2S_WS, PIN_I2S_SCK, PIN_I2S_SD);

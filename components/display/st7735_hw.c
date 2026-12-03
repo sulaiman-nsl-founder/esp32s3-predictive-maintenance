@@ -68,7 +68,7 @@ int rl_hw_init(void) {
         .sclk_io_num = PIN_LCD_SCLK,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = LCD_W * 40,
+        .max_transfer_sz = LCD_W * LCD_H * sizeof(uint16_t),
     };
     esp_err_t err = spi_bus_initialize(SPI2_HOST, &bus_cfg, SPI_DMA_CH_AUTO);
     if (err != ESP_OK) {
@@ -133,7 +133,7 @@ void rl_hw_flush(const uint16_t *fb) {
 
     // Native 1:1 172x320 flush (zero downscaling -> razor-sharp text)
     set_addr_window(LCD_OFF_X, LCD_OFF_Y, LCD_OFF_X + LCD_W - 1, LCD_OFF_Y + LCD_H - 1);
-    const int chunk_rows = 32;
+    const int chunk_rows = 16;
     for (int y = 0; y < LCD_H; y += chunk_rows) {
         int rows = (y + chunk_rows <= LCD_H) ? chunk_rows : (LCD_H - y);
         lcd_data(fb + (size_t)y * LCD_W, (size_t)rows * LCD_W * sizeof(uint16_t));
